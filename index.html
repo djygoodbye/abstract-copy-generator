@@ -18,6 +18,10 @@
       <p class="eyebrow">LOCAL PLAYGROUND</p>
       <h1>抽象文案生成器</h1>
       <p id="workspace-subtitle" class="subtitle">把日常、尴尬和一点点不合逻辑，搅拌成一句可以继续加工的文案。</p>
+      <div class="hero-actions">
+        <button id="install-btn" class="button primary small" type="button">安装到手机</button>
+        <span id="install-status" class="hero-note"></span>
+      </div>
     </header>
 
     <nav class="workspace-tabs" aria-label="文案专区">
@@ -46,6 +50,7 @@
           </select>
         </label>
       </div>
+      <p id="ai-mode-hint" class="mode-hint">当前生成：本地规则（不联网）</p>
 
       <div id="result-card" class="result-card" aria-live="polite">
         <span id="result-style" class="badge">准备中</span>
@@ -77,12 +82,21 @@
       </div>
       <div class="card-controls">
         <label class="select-wrap" for="card-bg-select">
-          <span>背景</span>
+          <span>背景风格</span>
           <select id="card-bg-select">
-            <option value="ink">夜色紫</option>
-            <option value="cream">旧纸白</option>
-            <option value="blue">雾蓝灰</option>
-            <option value="rose">低饱和玫瑰</option>
+            <option value="paper-cream">旧信笺 · 米白纸纹</option>
+            <option value="paper-letter">信笺 · 横线信纸</option>
+            <option value="film-plum">胶片 · 暮色紫</option>
+            <option value="film-amber">胶片 · 雨夜暖光</option>
+            <option value="ink-mist">水墨 · 远山留白</option>
+            <option value="ink-dawn">水墨 · 晨雾青灰</option>
+          </select>
+        </label>
+        <label class="select-wrap" for="card-size-select">
+          <span>尺寸</span>
+          <select id="card-size-select">
+            <option value="wide">3:1 横幅（1800×600）</option>
+            <option value="portrait">4:5 竖版（1080×1350）</option>
           </select>
         </label>
         <label class="select-wrap" for="card-font-select">
@@ -90,7 +104,7 @@
           <select id="card-font-select">
             <option value="serif">宋体感</option>
             <option value="sans">黑体感</option>
-            <option value="rounded">圆润感</option>
+            <option value="kai">楷书感</option>
           </select>
         </label>
         <label class="select-wrap" for="card-color-select">
@@ -98,7 +112,7 @@
           <select id="card-color-select">
             <option value="light">浅色</option>
             <option value="dark">深色</option>
-            <option value="accent">暖黄色</option>
+            <option value="accent">点缀色（朱红/暖光）</option>
           </select>
         </label>
         <label class="select-wrap card-size-control" for="card-text-size">
@@ -112,6 +126,50 @@
         <button id="card-download-btn" class="button ghost" type="button">下载 PNG</button>
       </div>
       <p id="card-status" class="status" role="status"></p>
+    </section>
+
+    <section id="ai-panel" class="panel ai-panel" aria-labelledby="ai-title">
+      <div class="panel-heading">
+        <div>
+          <p class="section-kicker">OPTIONAL AI WRITER</p>
+          <h2 id="ai-title">AI 写作（可选，可不充值）</h2>
+        </div>
+        <p class="learning-note">Key 只保存在这台设备的浏览器里，不会写进导出的 JSON，也不会上传到别处。</p>
+      </div>
+      <div class="ai-grid">
+        <label class="select-wrap" for="ai-provider">
+          <span>服务商</span>
+          <select id="ai-provider">
+            <option value="siliconflow">硅基流动（永久免费小模型）</option>
+            <option value="dashscope">阿里云百炼（新用户免费额度）</option>
+            <option value="deepseek">DeepSeek（付费）</option>
+            <option value="custom">自定义 OpenAI 兼容接口</option>
+          </select>
+        </label>
+        <label class="field-wrap" for="ai-model">
+          <span>模型名</span>
+          <input id="ai-model" type="text" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field-wrap" for="ai-base-url">
+          <span>接口地址（Base URL）</span>
+          <input id="ai-base-url" type="text" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field-wrap" for="ai-key">
+          <span>API Key</span>
+          <input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴你的 API Key">
+        </label>
+      </div>
+      <p id="ai-provider-note" class="ai-note"></p>
+      <label class="ai-toggle" for="ai-enabled">
+        <input id="ai-enabled" type="checkbox">
+        <span>启用 AI 写作：点击“再来一句”时，先把高分样本交给模型写；失败会自动退回本地规则</span>
+      </label>
+      <div class="action-row">
+        <button id="ai-save-btn" class="button primary small" type="button">保存设置</button>
+        <button id="ai-test-btn" class="button secondary small" type="button">测试连接</button>
+        <button id="ai-clear-btn" class="button ghost small" type="button">清除 Key</button>
+      </div>
+      <p id="ai-status" class="status" role="status"></p>
     </section>
 
     <section class="panel learning-panel" aria-labelledby="learning-title">
@@ -186,8 +244,37 @@
       <div id="favorites-list" class="favorites-list"></div>
     </section>
 
-    <footer>手机端可以通过浏览器菜单添加到主屏幕。当前支持离线生成，联网同步和公网服务留到后续阶段。</footer>
+    <footer>手机端建议用 Chrome 打开后点“安装到手机”装成独立应用；小米浏览器可以用“添加到桌面”。学习数据保存在当前浏览器本地，可用“导出 JSON 数据”备份。</footer>
   </main>
+
+  <div id="update-banner" class="update-banner" hidden>
+    <span>发现新版本</span>
+    <button id="update-btn" class="button primary small" type="button">点击刷新</button>
+  </div>
+
+  <dialog id="install-dialog" class="install-dialog" aria-labelledby="install-dialog-title">
+    <h3 id="install-dialog-title">把应用装到手机主屏幕</h3>
+    <p class="install-lead">当前浏览器没有弹出安装框，可以按下面的方式手动添加：</p>
+    <div class="install-steps">
+      <h4>Chrome（推荐，可装成独立应用、离线可用）</h4>
+      <ol>
+        <li>点地址栏右侧的 <b>⋮</b> 菜单，选“<b>安装应用</b>”或“<b>添加到主屏幕</b>”。</li>
+        <li>部分版本在 <b>⋮ → 分享</b> 或 <b>⋮ → 更多工具</b> 里面。</li>
+        <li>确认后桌面会出现“抽象文案”图标，从图标启动是独立窗口。</li>
+      </ol>
+      <h4>小米浏览器（添加到桌面）</h4>
+      <ol>
+        <li>点底部或右上角的菜单按钮，选“<b>添加到桌面</b>”或“<b>添加书签 → 桌面</b>”。</li>
+        <li>小米浏览器通常只能创建快捷方式，点开仍在浏览器里运行；想要独立应用请用 Chrome。</li>
+      </ol>
+      <h4>已经装过了？</h4>
+      <p>如果桌面上已有图标，直接从桌面启动即可；也可以到手机“设置 → 应用管理”里查看。</p>
+    </div>
+    <div class="action-row">
+      <button id="install-dialog-close" class="button primary small" type="button">知道了</button>
+    </div>
+  </dialog>
+
   <script src="app.js"></script>
 </body>
 </html>

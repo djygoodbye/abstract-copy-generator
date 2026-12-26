@@ -88,10 +88,29 @@ const elements = {
   cardColor: document.querySelector('#card-color-select'),
   cardTextSize: document.querySelector('#card-text-size'),
   cardTextSizeValue: document.querySelector('#card-text-size-value'),
+  cardSize: document.querySelector('#card-size-select'),
+  cardPreviewWrap: document.querySelector('.card-preview-wrap'),
   cardGenerate: document.querySelector('#card-generate-btn'),
   cardShare: document.querySelector('#card-share-btn'),
   cardDownload: document.querySelector('#card-download-btn'),
   cardStatus: document.querySelector('#card-status'),
+  aiModeHint: document.querySelector('#ai-mode-hint'),
+  aiProvider: document.querySelector('#ai-provider'),
+  aiModel: document.querySelector('#ai-model'),
+  aiBaseUrl: document.querySelector('#ai-base-url'),
+  aiKey: document.querySelector('#ai-key'),
+  aiProviderNote: document.querySelector('#ai-provider-note'),
+  aiEnabled: document.querySelector('#ai-enabled'),
+  aiSave: document.querySelector('#ai-save-btn'),
+  aiTest: document.querySelector('#ai-test-btn'),
+  aiClear: document.querySelector('#ai-clear-btn'),
+  aiStatus: document.querySelector('#ai-status'),
+  installBtn: document.querySelector('#install-btn'),
+  installStatus: document.querySelector('#install-status'),
+  installDialog: document.querySelector('#install-dialog'),
+  installDialogClose: document.querySelector('#install-dialog-close'),
+  updateBanner: document.querySelector('#update-banner'),
+  updateBtn: document.querySelector('#update-btn'),
   export: document.querySelector('#export-btn'),
   status: document.querySelector('#status'),
   learningInput: document.querySelector('#learning-input'),
@@ -582,9 +601,16 @@ function makeCopy(requested) {
   return fallback || makeCopyOnce(requested);
 }
 
-function setStatus(message, target = elements.status) {
+const statusTimers = new WeakMap();
+
+function setStatus(message, target = elements.status, duration = 2400) {
+  if (!target) return;
   target.textContent = message;
-  if (message) window.setTimeout(() => { target.textContent = ''; }, 2400);
+  const previous = statusTimers.get(target);
+  if (previous) window.clearTimeout(previous);
+  if (message && duration > 0) {
+    statusTimers.set(target, window.setTimeout(() => { target.textContent = ''; }, duration));
+  }
 }
 
 function isFavorite(text) {
@@ -639,20 +665,347 @@ function updateFeedbackButtons() {
   elements.feedbackDown.classList.toggle('selected', current?.feedback === -1);
 }
 
-function generate(userInitiated = false) {
-  current = makeCopy(elements.pattern.value);
-  elements.resultStyle.textContent = current.label;
-  elements.resultText.textContent = current.text;
-  const reference = current.referenceText ? `学习库参考：${current.referenceText}` : '当前没有可用的高评分样本';
-  elements.resultReference.textContent = current.duplicateWarning ? `${reference} · 当前结构池接近用尽，建议投喂更多样本` : reference;
+function renderCurrent(copy) {
+  current = copy;
+  elements.resultStyle.textContent = copy.label;
+  elements.resultText.textContent = copy.text;
+  let referenceLine;
+  if (copy.fromAi) {
+    referenceLine = `AI 参考了 ${copy.referenceCount || 0} 条高分样本，写了一句新的`;
+  } else {
+    referenceLine = copy.referenceText ? `学习库参考：${copy.referenceText}` : '当前没有可用的高评分样本';
+    if (copy.duplicateWarning) referenceLine = `${referenceLine} · 当前结构池接近用尽，建议投喂更多样本`;
+  }
+  elements.resultReference.textContent = referenceLine;
   elements.favorite.disabled = false;
   elements.copy.disabled = false;
   if (elements.cardBtn) elements.cardBtn.disabled = false;
   elements.favorite.textContent = isFavorite(current.text) ? '已收藏' : '收藏';
   updateFeedbackButtons();
   if (elements.cardPanel && !elements.cardPanel.hidden) drawCard();
-  if (userInitiated) recordGeneration(current);
-  setStatus('');
+}
+
+function generateLocal(requested, userInitiated = false) {
+  const copy = makeCopy(requested);
+  renderCurrent(copy);
+  if (userInitiated) recordGeneration(copy);
+}
+
+const AI_CONFIG_KEY = 'abstract-copy-ai-config-v1';
+
+const AI_PROVIDERS = {
+  siliconflow: {
+    label: '硅基流动',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    model: 'Qwen/Qwen3-8B',
+    note: '有永久免费小模型（Qwen/Qwen3-8B、THUDM/GLM-4-9B-0414、Qwen/Qwen3.5-4B 等），不扣费也不用充值。手机号注册并实名后，在 cloud.siliconflow.cn 的“API 密钥”里创建 Key。'
+  },
+  dashscope: {
+    label: '阿里云百炼',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-flash',
+    note: '新开通百炼每个模型送 100 万 tokens，90 天内不用充值；建议在控制台打开“免费额度用完即停”。模型名可在模型广场换成 qwen-plus 等。'
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-flash',
+    note: '按量付费，需要充值；中文写作质量好。'
+  },
+  custom: {
+    label: '自定义',
+    baseUrl: '',
+    model: '',
+    note: '任何允许浏览器跨域的 OpenAI 兼容接口，例如本机 Ollama 的 http://127.0.0.1:11434/v1 或 OpenRouter。需要该服务返回跨域许可，否则网页调不通。'
+  }
+};
+
+function loadAiConfig() {
+  let saved = {};
+  try {
+    saved = JSON.parse(safeGet(AI_CONFIG_KEY) || '{}') || {};
+  } catch {
+    saved = {};
+  }
+  const provider = AI_PROVIDERS[saved.provider] ? saved.provider : 'siliconflow';
+  const preset = AI_PROVIDERS[provider];
+  return {
+    provider,
+    baseUrl: typeof saved.baseUrl === 'string' && saved.baseUrl ? saved.baseUrl : preset.baseUrl,
+    model: typeof saved.model === 'string' && saved.model ? saved.model : preset.model,
+    apiKey: typeof saved.apiKey === 'string' ? saved.apiKey : '',
+    enabled: Boolean(saved.enabled)
+  };
+}
+
+let aiConfig = loadAiConfig();
+let aiPending = false;
+
+function saveAiConfig() {
+  safeSet(AI_CONFIG_KEY, JSON.stringify(aiConfig));
+  updateAiModeHint();
+}
+
+function aiIsReady(config = aiConfig) {
+  return Boolean(config.enabled && config.apiKey && config.apiKey.trim() && config.model && config.model.trim() && config.baseUrl && config.baseUrl.trim());
+}
+
+function updateAiModeHint() {
+  if (!elements.aiModeHint) return;
+  if (aiIsReady()) {
+    const preset = AI_PROVIDERS[aiConfig.provider] || AI_PROVIDERS.custom;
+    elements.aiModeHint.textContent = `当前生成：AI 写作（${preset.label} · ${aiConfig.model}），失败自动退回本地规则`;
+    elements.aiModeHint.classList.add('active');
+  } else if (aiConfig.enabled) {
+    elements.aiModeHint.textContent = '当前生成：本地规则（AI 已勾选，但还缺 API Key 或模型设置）';
+    elements.aiModeHint.classList.remove('active');
+  } else {
+    elements.aiModeHint.textContent = '当前生成：本地规则（不联网）';
+    elements.aiModeHint.classList.remove('active');
+  }
+}
+
+function renderAiSettings() {
+  if (!elements.aiProvider) return;
+  elements.aiProvider.value = aiConfig.provider;
+  elements.aiModel.value = aiConfig.model;
+  elements.aiBaseUrl.value = aiConfig.baseUrl;
+  elements.aiKey.value = aiConfig.apiKey;
+  elements.aiEnabled.checked = aiConfig.enabled;
+  updateAiProviderNote();
+  updateAiModeHint();
+}
+
+function updateAiProviderNote() {
+  if (!elements.aiProviderNote) return;
+  const preset = AI_PROVIDERS[elements.aiProvider.value] || AI_PROVIDERS.custom;
+  elements.aiProviderNote.textContent = preset.note;
+}
+
+function applyAiProviderPreset() {
+  const preset = AI_PROVIDERS[elements.aiProvider.value] || AI_PROVIDERS.custom;
+  elements.aiModel.value = preset.model;
+  elements.aiBaseUrl.value = preset.baseUrl;
+  updateAiProviderNote();
+}
+
+function readAiForm() {
+  return {
+    provider: AI_PROVIDERS[elements.aiProvider.value] ? elements.aiProvider.value : 'custom',
+    baseUrl: elements.aiBaseUrl.value.trim(),
+    model: elements.aiModel.value.trim(),
+    apiKey: elements.aiKey.value.trim(),
+    enabled: Boolean(elements.aiEnabled.checked)
+  };
+}
+
+function saveAiForm(extraMessage = '') {
+  aiConfig = readAiForm();
+  saveAiConfig();
+  const message = extraMessage || (aiIsReady() ? '已保存，点击“再来一句”会优先用 AI 写' : '已保存；启用 AI 还需要填好 Key、模型和接口地址');
+  setStatus(message, elements.aiStatus, 4200);
+}
+
+function aiEndpoint(baseUrl) {
+  const trimmed = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/\/chat\/completions$/.test(trimmed)) return trimmed;
+  return `${trimmed}/chat/completions`;
+}
+
+function describeAiError(status, payload, raw) {
+  const message = String(payload?.error?.message || payload?.message || raw || '').slice(0, 90);
+  if (status === 401 || status === 403) return `Key 无效或没有权限（${status}）${message ? `：${message}` : ''}`;
+  if (status === 402) return '账户余额或免费额度不足（402）';
+  if (status === 404) return `模型名或接口地址不对（404）${message ? `：${message}` : ''}`;
+  if (status === 429) return '请求太频繁或免费额度用完了（429），稍后再试';
+  if (status >= 500) return `服务商暂时出错（${status}），稍后再试`;
+  return `请求失败（${status}）${message ? `：${message}` : ''}`;
+}
+
+async function requestAiCompletion(config, messages, options = {}) {
+  const endpoint = aiEndpoint(config.baseUrl);
+  if (!endpoint) throw new Error('还没有填接口地址');
+  const controller = new AbortController();
+  const timeoutMs = options.timeoutMs || 45000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const body = {
+    model: config.model,
+    messages,
+    temperature: options.temperature ?? 0.95,
+    max_tokens: options.maxTokens ?? 200,
+    stream: false
+  };
+  if (/qwen3/i.test(config.model)) body.enable_thinking = false;
+  if (/bigmodel\.cn/.test(endpoint)) body.thinking = { type: 'disabled' };
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    const raw = await response.text();
+    let payload = null;
+    try { payload = JSON.parse(raw); } catch { payload = null; }
+    if (!response.ok) throw new Error(describeAiError(response.status, payload, raw));
+    const content = payload?.choices?.[0]?.message?.content;
+    if (!content || !String(content).trim()) throw new Error('模型没有返回内容，可能免费模型不支持当前参数');
+    return String(content);
+  } catch (error) {
+    if (error?.name === 'AbortError') throw new Error('AI 响应超时');
+    if (error?.name === 'TypeError') throw new Error('连不上 AI 接口：可能该服务不允许浏览器直连、网络不通，或接口地址写错');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const AI_STYLE_GUIDES = {
+  abstract: '风格：中文“抽象/荒诞文案”，一本正经地胡说八道，逻辑自洽但结论离谱，冷幽默、反差、偷换概念、夸张自嘲。要短、要能让人笑一下或愣一下，不要解释笑点，不要堆砌网络烂梗。',
+  melancholy: '风格：中文“忧郁文案”，安静克制、有画面感，写关系余温、城市孤独、存在感、没说出口的话。可以低落，但不要自伤、不要伤害他人、不要鸡汤说教。'
+};
+
+function buildAiPrompt(requestedPattern, extraAvoid = []) {
+  const config = workspaceConfig();
+  const chosen = PATTERNS[requestedPattern] ? requestedPattern : null;
+  const highRated = learningSamples.filter(sample => sample.rating >= 4).slice().sort((a, b) => b.rating - a.rating);
+  const pool = chosen ? highRated.filter(sample => sample.pattern === chosen) : [];
+  const seen = new Set(pool.map(sample => sample.id));
+  const append = list => list.forEach(sample => {
+    if (pool.length >= 14 || seen.has(sample.id)) return;
+    seen.add(sample.id);
+    pool.push(sample);
+  });
+  if (pool.length < 8) append(highRated);
+  if (pool.length < 8) append(learningSamples.filter(sample => sample.rating === 3));
+  if (pool.length < 8) append(learningSamples.slice().sort((a, b) => b.rating - a.rating));
+  const references = pool.slice(0, 14);
+  const styleLabel = chosen ? patternLabel(chosen) : (activeWorkspace === 'abstract' ? '跟随参考样本里最荒诞的结构' : '跟随参考样本里的气质');
+  const avoid = Array.from(new Set([
+    ...(progress.generatedTexts || []).slice(-12),
+    ...(progress.rejectedTexts || []).slice(-6),
+    ...extraAvoid
+  ])).slice(-18);
+  const sampleLines = references.map(sample => `- [${patternLabel(sample.pattern)}] ${sample.text}`).join('\n');
+  const avoidLines = avoid.length ? avoid.map(text => `- ${text}`).join('\n') : '（暂无）';
+  const system = [
+    '你是一位很懂中文语感、但讨厌套路腔的短文案作者。',
+    AI_STYLE_GUIDES[activeWorkspace] || AI_STYLE_GUIDES.abstract,
+    '任务：读懂用户给的高分参考样本，抓住它们的语气、句式、长短和节奏，写一条全新的同风格文案。',
+    '硬性要求：只输出文案正文一句话；不要标题、不要序号、不要引号、不要解释、不要 emoji；不要用引号或括号包住整句；30 到 48 个汉字为宜；不要照抄参考样本，也不要只替换其中一两个词；不要写参考样本或“避开列表”里出现过的句子或近似句。'
+  ].join('\n');
+  const user = [
+    `专区：${config.label}`,
+    `目标结构/气质：${styleLabel}`,
+    '',
+    '我给出高分的样本（这些是我真正喜欢的，重点学它们的语感和写法）：',
+    sampleLines || '（暂无，按专区通用风格自由发挥）',
+    '',
+    '我不太想要 / 已经写过的（避开这些句子和它们的套路）：',
+    avoidLines,
+    '',
+    '请直接输出一条全新的文案：'
+  ].join('\n');
+  return { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], referenceCount: references.length, chosen };
+}
+
+function cleanAiText(raw) {
+  let text = String(raw || '').replace(/\r/g, '').trim();
+  const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
+  text = lines[0] || '';
+  text = text.replace(/^(文案|输出|答案|句子)\s*[:：]\s*/, '');
+  text = text.replace(/^\d+\s*[.、)）]\s*/, '');
+  text = text.replace(/^[-*•]\s*/, '');
+  let previous = '';
+  while (previous !== text) {
+    previous = text;
+    text = text.replace(/^["'“”‘’「」『』《》]+|["'“”‘’「」『』《》]+$/g, '').trim();
+  }
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+async function generateWithAi() {
+  if (aiPending) return;
+  const requested = elements.pattern.value;
+  if (!aiIsReady()) {
+    generateLocal(requested, true);
+    setStatus(aiConfig.enabled ? 'AI 还缺少 API Key 或模型设置，已用本地规则生成' : 'AI 未启用，已用本地规则生成', elements.status, 3600);
+    return;
+  }
+  const config = { ...aiConfig };
+  const workspaceAtStart = activeWorkspace;
+  const patternAtStart = requested;
+  aiPending = true;
+  const originalLabel = elements.generate.textContent;
+  elements.generate.disabled = true;
+  elements.generate.textContent = 'AI 正在写…';
+  setStatus('AI 正在参考你的高分样本写一句…', elements.status, 0);
+  try {
+    const prompt = buildAiPrompt(requested);
+    const avoid = [];
+    let candidateText = '';
+    let lastError = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const built = attempt === 0 ? prompt : buildAiPrompt(requested, avoid);
+        const raw = await requestAiCompletion(config, built.messages, { maxTokens: 220 });
+        const text = cleanAiText(raw);
+        if (!text) throw new Error('模型返回了空内容');
+        if (isBlockedCopy(text)) {
+          avoid.push(text);
+          lastError = new Error('AI 写出的句子和已有记录太像');
+          continue;
+        }
+        candidateText = text;
+        break;
+      } catch (error) {
+        lastError = error;
+        break;
+      }
+    }
+    if (workspaceAtStart !== activeWorkspace || patternAtStart !== elements.pattern.value) return;
+    if (!candidateText) throw lastError || new Error('AI 没有返回可用文案');
+    const chosen = resolvedPattern(requested);
+    const copy = {
+      id: makeId('copy'),
+      pattern: chosen || (activeWorkspace === 'abstract' ? 'learned' : 'quiet'),
+      style: chosen || 'learned',
+      label: `AI · ${chosen ? patternLabel(chosen) : '跟随样本'}`,
+      text: candidateText,
+      referenceId: null,
+      referenceText: '',
+      referenceCount: prompt.referenceCount,
+      fromAi: true,
+      createdAt: new Date().toISOString(),
+      feedback: null
+    };
+    renderCurrent(copy);
+    recordGeneration(copy);
+    setStatus('AI 写好了一句，喜欢就点收藏', elements.status, 2600);
+  } catch (error) {
+    if (workspaceAtStart === activeWorkspace && patternAtStart === elements.pattern.value) {
+      const message = error?.message || '未知错误';
+      generateLocal(requested, true);
+      setStatus(`AI 生成失败：${message}。已用本地规则兜底`, elements.status, 7000);
+    }
+  } finally {
+    aiPending = false;
+    elements.generate.disabled = false;
+    elements.generate.textContent = originalLabel || '再来一句';
+  }
+}
+
+function resolvedPattern(requested) {
+  return PATTERNS[requested] ? requested : null;
+}
+
+function generate(userInitiated = false) {
+  if (userInitiated && aiConfig.enabled) {
+    generateWithAi();
+    return;
+  }
+  generateLocal(elements.pattern.value, userInitiated);
 }
 
 function submitFeedback(value) {
@@ -702,17 +1055,51 @@ async function copyCurrent() {
   }
 }
 
+const CARD_SIZES = {
+  wide: { width: 1800, height: 600, margin: 90, fontSize: 68, signatureBottom: 56, topY: 62 },
+  portrait: { width: 1080, height: 1350, margin: 88, fontSize: 78, signatureBottom: 88, topY: 76 }
+};
+
 const CARD_BACKGROUNDS = {
-  ink: { background: '#17141f', secondary: '#3b2b59', accent: '#b49cff', light: '#f8f5ff', dark: '#211e2a', texture: 'night' },
-  cream: { background: '#f1e7d4', secondary: '#d7b58e', accent: '#a76743', light: '#fffaf0', dark: '#382d28', texture: 'paper' },
-  blue: { background: '#bcced5', secondary: '#7699a9', accent: '#3e667b', light: '#f6fbff', dark: '#233640', texture: 'mist' },
-  rose: { background: '#e3c4cc', secondary: '#c48b9b', accent: '#914d62', light: '#fff7f8', dark: '#432b35', texture: 'rose' }
+  'paper-cream': {
+    style: 'paper', base: '#f5eddc', base2: '#e7dac1', ink: '#3a2d1f', muted: '#8a7557',
+    accent: '#a4432f', seal: '#b4432d', light: '#fdf8ee', dark: '#2e2418', defaultColor: 'dark'
+  },
+  'paper-letter': {
+    style: 'letter', base: '#f7f2e6', base2: '#ebe2cd', ink: '#2c2f3a', muted: '#8b8472',
+    accent: '#3d5f74', seal: '#b4432d', light: '#fffdf6', dark: '#2a2a30', defaultColor: 'dark',
+    rule: 'rgba(84, 116, 136, .22)'
+  },
+  'film-plum': {
+    style: 'film', base: '#141223', base2: '#251d3c', base3: '#3a2749',
+    ink: '#f6efff', light: '#f7f1ff', dark: '#1a1524', accent: '#ffbe86', textAccent: '#ffc48f',
+    seal: '#e07a5f', leak: '#b46cff', muted: '#a79bc4', defaultColor: 'light',
+    lights: ['#ffb37a', '#e7a0ff', '#7fcfff', '#ffd6a5', '#ff8fa3']
+  },
+  'film-amber': {
+    style: 'film', base: '#15131a', base2: '#281c22', base3: '#3d2620',
+    ink: '#fbf1e4', light: '#fbf1e4', dark: '#201714', accent: '#ffc06b', textAccent: '#ffc98a',
+    seal: '#e07a5f', leak: '#ff8a4c', muted: '#a89484', defaultColor: 'light', rain: true,
+    lights: ['#ffb35c', '#ff7a59', '#ffd98a', '#7fb6ff', '#ff9e6d']
+  },
+  'ink-mist': {
+    style: 'ink', base: '#f5f2e9', base2: '#e8e3d5', ink: '#1f2428', muted: '#7d8187',
+    accent: '#a4432f', seal: '#b23a2a', light: '#fbfaf4', dark: '#1c2125', defaultColor: 'dark',
+    ranges: [{ top: 0.56, amp: 0.16, alpha: 0.07 }, { top: 0.66, amp: 0.14, alpha: 0.11 }, { top: 0.79, amp: 0.1, alpha: 0.17 }],
+    mist: '#ffffff'
+  },
+  'ink-dawn': {
+    style: 'ink', base: '#eff2f1', base2: '#dde6e4', ink: '#1c2c34', muted: '#6e8388',
+    accent: '#3a687a', seal: '#b4432d', light: '#f8fbfa', dark: '#18272d', defaultColor: 'dark',
+    ranges: [{ top: 0.5, amp: 0.18, alpha: 0.08 }, { top: 0.62, amp: 0.15, alpha: 0.12 }, { top: 0.77, amp: 0.12, alpha: 0.19 }],
+    mist: '#ffffff'
+  }
 };
 
 const CARD_FONTS = {
-  serif: '"SimSun", "Songti SC", serif',
-  sans: '"Microsoft YaHei", "Noto Sans CJK SC", sans-serif',
-  rounded: '"Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
+  serif: '"Songti SC", "SimSun", "Noto Serif CJK SC", "Noto Serif SC", serif',
+  sans: '"Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", sans-serif',
+  kai: '"Kaiti SC", "STKaiti", "KaiTi", "Songti SC", "SimSun", serif'
 };
 
 const CARD_AVATAR_PATHS = ['./assets/card-avatar.jpg', './数据/卡片素材/头像_墨沁心.jpg'];
@@ -751,12 +1138,20 @@ function setCardStatus(message) {
   if (message) window.setTimeout(() => { elements.cardStatus.textContent = ''; }, 3000);
 }
 
+const NO_LINE_START = new Set(Array.from('，。、；：！？）》」』”’…—·,.;:!?)'));
+
 function wrapCanvasText(context, text, maxWidth) {
   const lines = [];
   let line = '';
   for (const character of Array.from(text)) {
     const candidate = line + character;
     if (line && context.measureText(candidate).width > maxWidth) {
+      if (NO_LINE_START.has(character)) {
+        // 行首禁则：标点跟着上一行走，不单独落到下一行开头
+        lines.push(candidate);
+        line = '';
+        continue;
+      }
       lines.push(line);
       line = character;
     } else {
@@ -765,6 +1160,44 @@ function wrapCanvasText(context, text, maxWidth) {
   }
   if (line) lines.push(line);
   return lines;
+}
+
+function hashString(value) {
+  let hash = 2166136261;
+  const text = String(value || '');
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function createSeededRandom(seed) {
+  let state = (seed >>> 0) || 1;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let value = Math.imul(state ^ (state >>> 15), 1 | state);
+    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function colorWithAlpha(hex, alpha) {
+  const match = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!match) return hex;
+  const value = parseInt(match[1], 16);
+  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`;
+}
+
+function traceRoundRect(context, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  context.beginPath();
+  context.moveTo(x + r, y);
+  context.arcTo(x + width, y, x + width, y + height, r);
+  context.arcTo(x + width, y + height, x, y + height, r);
+  context.arcTo(x, y + height, x, y, r);
+  context.arcTo(x, y, x + width, y, r);
+  context.closePath();
 }
 
 function drawSoftGlow(context, x, y, radius, color, alpha = 0.2) {
@@ -778,52 +1211,266 @@ function drawSoftGlow(context, x, y, radius, color, alpha = 0.2) {
   context.restore();
 }
 
-function drawCardBackground(context, palette, width, height) {
-  const gradient = context.createLinearGradient(0, 0, width, height);
-  gradient.addColorStop(0, palette.background);
-  gradient.addColorStop(1, palette.secondary);
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, width, height);
-  drawSoftGlow(context, width * 0.88, height * 0.08, width * 0.42, palette.accent, 0.22);
-  drawSoftGlow(context, width * 0.05, height * 0.86, width * 0.34, palette.accent, 0.12);
-
-  context.save();
-  context.globalAlpha = 0.18;
-  context.strokeStyle = palette.accent;
-  context.lineWidth = 2;
-  context.beginPath();
-  if (palette.texture === 'paper') {
-    context.moveTo(width * 0.58, height * 0.98);
-    context.lineTo(width * 0.92, height * 0.08);
-    context.arc(width * 0.92, height * 0.08, width * 0.25, Math.PI * 0.5, Math.PI * 1.4);
-  } else if (palette.texture === 'mist') {
-    context.moveTo(width * 0.02, height * 0.78);
-    context.bezierCurveTo(width * 0.26, height * 0.48, width * 0.58, height * 0.98, width * 0.98, height * 0.56);
-  } else {
-    context.arc(width * 0.92, height * 0.1, width * 0.25, Math.PI * 0.55, Math.PI * 1.5);
-    context.moveTo(width * 0.05, height * 0.92);
-    context.bezierCurveTo(width * 0.28, height * 0.62, width * 0.54, height * 1.08, width * 0.94, height * 0.74);
+function makeGrainPattern(context, random, options = {}) {
+  const size = options.size || 180;
+  const tile = document.createElement('canvas');
+  tile.width = size;
+  tile.height = size;
+  const tileContext = tile.getContext('2d');
+  if (!tileContext) return null;
+  const image = tileContext.createImageData(size, size);
+  const light = options.light ?? 255;
+  const dark = options.dark ?? 30;
+  const strength = options.strength ?? 0.16;
+  for (let index = 0; index < image.data.length; index += 4) {
+    const value = random() > 0.5 ? light : dark;
+    image.data[index] = value;
+    image.data[index + 1] = value;
+    image.data[index + 2] = value;
+    image.data[index + 3] = Math.floor(random() * 255 * strength);
   }
-  context.stroke();
-  context.restore();
+  tileContext.putImageData(image, 0, 0);
+  return context.createPattern(tile, 'repeat');
+}
 
+function drawPaperFibers(context, random, width, height, color, density = 9000) {
   context.save();
-  context.globalAlpha = 0.08;
-  context.fillStyle = palette.accent;
-  context.beginPath();
-  context.ellipse(width * 0.78, height * 0.84, width * 0.24, height * 0.18, -0.18, 0, Math.PI * 2);
-  context.fill();
+  context.strokeStyle = color;
+  context.lineWidth = 1;
+  context.globalAlpha = 0.09;
+  const count = Math.min(2600, Math.round((width * height) / density));
+  for (let index = 0; index < count; index += 1) {
+    const x = random() * width;
+    const y = random() * height;
+    const length = 5 + random() * 26;
+    const angle = (random() - 0.5) * 0.9;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+    context.stroke();
+  }
   context.restore();
 }
 
-function drawCardAvatar(context, image) {
-  const x = 90;
-  const y = 62;
-  const size = 72;
+function drawSeal(context, x, y, size, color) {
+  context.save();
+  context.translate(x + size / 2, y + size / 2);
+  context.rotate(-0.055);
+  context.globalAlpha = 0.88;
+  context.fillStyle = color;
+  traceRoundRect(context, -size / 2, -size / 2, size, size, size * 0.1);
+  context.fill();
+  context.globalAlpha = 0.72;
+  context.strokeStyle = '#fdf3e3';
+  context.lineWidth = Math.max(2, size * 0.032);
+  traceRoundRect(context, -size * 0.38, -size * 0.38, size * 0.76, size * 0.76, size * 0.06);
+  context.stroke();
+  context.globalAlpha = 0.9;
+  context.fillStyle = '#fdf3e3';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.font = `700 ${Math.round(size * 0.34)}px "STKaiti", "KaiTi", "Songti SC", "SimSun", serif`;
+  context.fillText('墨', 0, -size * 0.17);
+  context.fillText('沁', 0, size * 0.19);
+  context.restore();
+}
+
+function drawPaperBackground(context, background, width, height, random) {
+  const base = context.createLinearGradient(0, 0, width, height);
+  base.addColorStop(0, background.base);
+  base.addColorStop(1, background.base2);
+  context.fillStyle = base;
+  context.fillRect(0, 0, width, height);
+
+  drawSoftGlow(context, width * 0.14, height * 0.08, width * 0.45, '#fffdf6', 0.5);
+  drawSoftGlow(context, width * 0.92, height * 0.96, width * 0.4, background.muted, 0.16);
+  drawPaperFibers(context, random, width, height, background.muted);
+
+  const grain = makeGrainPattern(context, random, { light: 255, dark: 90, strength: 0.12 });
+  if (grain) {
+    context.save();
+    context.globalAlpha = 0.55;
+    context.fillStyle = grain;
+    context.fillRect(0, 0, width, height);
+    context.restore();
+  }
+
+  if (background.style === 'letter') {
+    const spacing = 96;
+    context.save();
+    context.strokeStyle = background.rule || 'rgba(84, 116, 136, .22)';
+    context.lineWidth = 1.5;
+    for (let y = 214; y < height - 100; y += spacing) {
+      context.beginPath();
+      context.moveTo(64, y);
+      context.lineTo(width - 64, y);
+      context.stroke();
+    }
+    context.restore();
+  }
+
+  context.save();
+  context.strokeStyle = colorWithAlpha(background.ink, 0.42);
+  context.lineWidth = 2.5;
+  context.strokeRect(34, 34, width - 68, height - 68);
+  context.strokeStyle = colorWithAlpha(background.ink, 0.16);
+  context.lineWidth = 1;
+  context.strokeRect(46, 46, width - 92, height - 92);
+  context.restore();
+}
+
+function drawFilmBackground(context, background, width, height, random) {
+  const base = context.createLinearGradient(0, 0, width, height);
+  base.addColorStop(0, background.base);
+  base.addColorStop(0.55, background.base2);
+  base.addColorStop(1, background.base3);
+  context.fillStyle = base;
+  context.fillRect(0, 0, width, height);
+
+  const lights = Array.isArray(background.lights) && background.lights.length ? background.lights : ['#ffb37a'];
+  const lightCount = 14 + Math.round(width / 140);
+  context.save();
+  for (let index = 0; index < lightCount; index += 1) {
+    const x = random() * width;
+    const y = height * (0.28 + random() * 0.68);
+    const radius = 14 + random() * Math.min(width, height) * 0.16;
+    const color = lights[Math.floor(random() * lights.length)];
+    const halo = context.createRadialGradient(x, y, 0, x, y, radius);
+    halo.addColorStop(0, colorWithAlpha(color, 0.75));
+    halo.addColorStop(0.55, colorWithAlpha(color, 0.3));
+    halo.addColorStop(1, colorWithAlpha(color, 0));
+    context.globalAlpha = 0.16 + random() * 0.22;
+    context.fillStyle = halo;
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+
+  drawSoftGlow(context, width * 0.88, height * 0.1, width * 0.5, background.leak, 0.42);
+  drawSoftGlow(context, width * 0.05, height * 0.95, width * 0.35, background.leak, 0.2);
+
+  const rainCount = Math.round((width * height) / (background.rain ? 2400 : 8000));
+  context.save();
+  context.lineCap = 'round';
+  context.strokeStyle = 'rgba(236, 240, 255, .9)';
+  for (let index = 0; index < rainCount; index += 1) {
+    const x = random() * (width + 60);
+    const y = random() * height;
+    const length = 12 + random() * 48;
+    context.globalAlpha = 0.05 + random() * 0.16;
+    context.lineWidth = 0.8 + random() * 1.4;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.lineTo(x - length * 0.26, y + length);
+    context.stroke();
+  }
+  context.restore();
+
+  const grain = makeGrainPattern(context, random, { light: 255, dark: 0, strength: 0.24 });
+  if (grain) {
+    context.save();
+    context.globalAlpha = 0.7;
+    context.fillStyle = grain;
+    context.fillRect(0, 0, width, height);
+    context.restore();
+  }
+
+  const vignette = context.createRadialGradient(width / 2, height / 2, Math.min(width, height) * 0.3, width / 2, height / 2, Math.max(width, height) * 0.75);
+  vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  vignette.addColorStop(1, 'rgba(6, 4, 12, .62)');
+  context.fillStyle = vignette;
+  context.fillRect(0, 0, width, height);
+
+  context.save();
+  context.strokeStyle = 'rgba(255, 240, 224, .22)';
+  context.lineWidth = 1.5;
+  context.strokeRect(32, 32, width - 64, height - 64);
+  context.globalAlpha = 0.34;
+  context.fillStyle = background.light;
+  context.font = '500 18px "Courier New", "Consolas", monospace';
+  context.textAlign = 'right';
+  context.textBaseline = 'alphabetic';
+  context.fillText(background.rain ? 'RAIN · NIGHT ROLL 07' : 'DUSK · NIGHT ROLL 07', width - 60, height - 50);
+  context.restore();
+}
+
+function drawInkBackground(context, background, width, height, random) {
+  const base = context.createLinearGradient(0, 0, width, height);
+  base.addColorStop(0, background.base);
+  base.addColorStop(1, background.base2);
+  context.fillStyle = base;
+  context.fillRect(0, 0, width, height);
+
+  drawPaperFibers(context, random, width, height, background.muted, 11000);
+
+  drawSoftGlow(context, width * 0.16, height * 0.2, width * 0.34, background.ink, 0.1);
+  drawSoftGlow(context, width * 0.82, height * 0.8, width * 0.42, background.ink, 0.08);
+  drawSoftGlow(context, width * 0.5, height * 0.42, width * 0.5, background.ink, 0.05);
+
+  (background.ranges || []).forEach(range => {
+    context.save();
+    context.globalAlpha = range.alpha;
+    context.fillStyle = background.ink;
+    context.beginPath();
+    context.moveTo(0, height);
+    let x = 0;
+    let y = height * range.top;
+    context.lineTo(0, y);
+    while (x < width) {
+      const step = width * (0.1 + random() * 0.12);
+      const nextX = Math.min(width, x + step);
+      const nextY = height * (range.top + (random() - 0.5) * range.amp);
+      context.quadraticCurveTo(x + step / 2, Math.min(y, nextY) - height * 0.03, nextX, nextY);
+      x = nextX;
+      y = nextY;
+    }
+    context.lineTo(width, height);
+    context.closePath();
+    context.fill();
+    context.restore();
+
+    if (background.mist) {
+      const mist = context.createLinearGradient(0, height * (range.top - 0.04), 0, height);
+      mist.addColorStop(0, colorWithAlpha(background.base, 0));
+      mist.addColorStop(0.35, colorWithAlpha(background.base, 0.3));
+      mist.addColorStop(1, colorWithAlpha(background.base, 0));
+      context.save();
+      context.fillStyle = mist;
+      context.fillRect(0, height * (range.top - 0.05), width, height * (1 - range.top + 0.06));
+      context.restore();
+    }
+  });
+
+  const grain = makeGrainPattern(context, random, { light: 255, dark: 40, strength: 0.1 });
+  if (grain) {
+    context.save();
+    context.globalAlpha = 0.5;
+    context.fillStyle = grain;
+    context.fillRect(0, 0, width, height);
+    context.restore();
+  }
+
+  context.save();
+  context.strokeStyle = colorWithAlpha(background.ink, 0.18);
+  context.lineWidth = 1.2;
+  context.strokeRect(44, 44, width - 88, height - 88);
+  context.restore();
+}
+
+function drawCardBackground(context, background, width, height, random) {
+  if (background.style === 'film') drawFilmBackground(context, background, width, height, random);
+  else if (background.style === 'ink') drawInkBackground(context, background, width, height, random);
+  else drawPaperBackground(context, background, width, height, random);
+}
+
+function drawCardAvatar(context, image, x, y, size) {
   if (image) {
-    const side = Math.min(image.naturalWidth || image.width, image.naturalHeight || image.height);
-    const sx = ((image.naturalWidth || image.width) - side) / 2;
-    const sy = ((image.naturalHeight || image.height) - side) / 2;
+    const sourceWidth = image.naturalWidth || image.width;
+    const sourceHeight = image.naturalHeight || image.height;
+    const side = Math.min(sourceWidth, sourceHeight);
+    const sx = (sourceWidth - side) / 2;
+    const sy = (sourceHeight - side) / 2;
     context.save();
     context.beginPath();
     context.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
@@ -844,13 +1491,13 @@ function drawCardAvatar(context, image) {
     context.textAlign = 'center';
     context.textBaseline = 'middle';
     context.fillText('墨', x + size / 2, y + size / 2 + 1);
-    context.textAlign = 'start';
-    context.textBaseline = 'alphabetic';
     context.restore();
   }
   context.save();
-  context.strokeStyle = 'rgba(255,255,255,.72)';
-  context.lineWidth = 4;
+  context.strokeStyle = 'rgba(255, 250, 242, .85)';
+  context.lineWidth = 3.5;
+  context.shadowColor = 'rgba(0, 0, 0, .32)';
+  context.shadowBlur = 10;
   context.beginPath();
   context.arc(x + size / 2, y + size / 2, size / 2 - 2, 0, Math.PI * 2);
   context.stroke();
@@ -861,40 +1508,93 @@ function drawCard() {
   if (!current || !elements.cardCanvas) return;
   const context = elements.cardCanvas.getContext('2d');
   if (!context) return;
-  const palette = CARD_BACKGROUNDS[elements.cardBackground?.value] || CARD_BACKGROUNDS.ink;
-  const textColor = elements.cardColor?.value === 'dark' ? palette.dark : elements.cardColor?.value === 'accent' ? palette.accent : palette.light;
-  const fontFamily = CARD_FONTS[elements.cardFont?.value] || CARD_FONTS.sans;
-  const width = elements.cardCanvas.width;
-  const height = elements.cardCanvas.height;
+  const sizeKey = elements.cardSize?.value === 'portrait' ? 'portrait' : 'wide';
+  const size = CARD_SIZES[sizeKey];
+  const canvas = elements.cardCanvas;
+  if (canvas.width !== size.width) canvas.width = size.width;
+  if (canvas.height !== size.height) canvas.height = size.height;
+  if (elements.cardPreviewWrap) elements.cardPreviewWrap.classList.toggle('portrait', sizeKey === 'portrait');
+
+  const background = CARD_BACKGROUNDS[elements.cardBackground?.value] || CARD_BACKGROUNDS['paper-cream'];
+  const colorMode = elements.cardColor?.value || background.defaultColor || 'dark';
+  const textColor = colorMode === 'dark'
+    ? background.dark
+    : colorMode === 'accent'
+      ? (background.textAccent || background.accent)
+      : background.light;
+  const fontFamily = CARD_FONTS[elements.cardFont?.value] || CARD_FONTS.serif;
+  const width = canvas.width;
+  const height = canvas.height;
+  const margin = size.margin;
+  const isDarkCard = background.style === 'film';
+
   context.clearRect(0, 0, width, height);
-  drawCardBackground(context, palette, width, height);
-  drawCardAvatar(context, cardAvatar);
+  const random = createSeededRandom(hashString(`${background.style}|${background.base}|${current.text}|${sizeKey}`));
+  drawCardBackground(context, background, width, height, random);
+
+  const topY = size.topY;
+  const avatarSize = 72;
+  drawCardAvatar(context, cardAvatar, margin, topY, avatarSize);
+
+  context.save();
   context.fillStyle = textColor;
+  context.textAlign = 'start';
+  context.textBaseline = 'alphabetic';
+  if (isDarkCard) {
+    context.shadowColor = 'rgba(0, 0, 0, .5)';
+    context.shadowBlur = 16;
+  }
   context.font = `700 30px ${fontFamily}`;
-  context.fillText('墨沁心', 184, 108);
-  context.fillStyle = textColor;
-  const requestedFontSize = Number(elements.cardTextSize?.value) || 68;
-  let fontSize = requestedFontSize;
-  let lines;
-  let lineHeight;
-  const maxTextHeight = height - 250;
+  context.fillText('墨沁心', margin + avatarSize + 22, topY + 46);
+  context.restore();
+
+  if (!isDarkCard) drawSeal(context, width - margin - 74, topY - 6, 74, background.seal);
+
+  const maxWidth = width - margin * 2;
+  const bodyTop = topY + avatarSize + 46;
+  const bodyBottom = height - (size.signatureBottom + 62);
+  const availableHeight = bodyBottom - bodyTop;
+  let fontSize = Number(elements.cardTextSize?.value) || size.fontSize;
+  let lines = [];
+  let lineHeight = Math.round(fontSize * 1.38);
   do {
     context.font = `700 ${fontSize}px ${fontFamily}`;
-    lines = wrapCanvasText(context, current.text, width - 180);
-    lineHeight = Math.round(fontSize * 1.35);
-    if (lines.length * lineHeight <= maxTextHeight || fontSize <= 32) break;
+    lines = wrapCanvasText(context, current.text, maxWidth);
+    lineHeight = Math.round(fontSize * 1.38);
+    if (lines.length * lineHeight <= availableHeight || fontSize <= 30) break;
     fontSize -= 2;
-  } while (fontSize > 32);
+  } while (fontSize > 30);
+  while (lines.length * lineHeight > availableHeight && fontSize > 22) {
+    fontSize -= 2;
+    context.font = `700 ${fontSize}px ${fontFamily}`;
+    lines = wrapCanvasText(context, current.text, maxWidth);
+    lineHeight = Math.round(fontSize * 1.38);
+  }
   const textHeight = lines.length * lineHeight;
-  let y = (150 + height - 92 - textHeight) / 2 + fontSize;
+  let y = bodyTop + (availableHeight - textHeight) / 2 + fontSize * 0.92;
+  context.save();
+  context.fillStyle = textColor;
+  context.font = `700 ${fontSize}px ${fontFamily}`;
+  context.textAlign = 'start';
+  context.textBaseline = 'alphabetic';
+  if (isDarkCard) {
+    context.shadowColor = 'rgba(0, 0, 0, .45)';
+    context.shadowBlur = 18;
+  }
   lines.forEach(line => {
-    context.fillText(line, 90, y);
+    context.fillText(line, margin, y);
     y += lineHeight;
   });
-  context.globalAlpha = 0.7;
+  context.restore();
+
+  context.save();
+  context.globalAlpha = isDarkCard ? 0.72 : 0.62;
+  context.fillStyle = isDarkCard ? background.light : background.ink;
   context.font = 'italic 28px Georgia, "Times New Roman", serif';
-  context.fillText('come from crony', 90, height - 54);
-  context.globalAlpha = 1;
+  context.textAlign = 'start';
+  context.textBaseline = 'alphabetic';
+  context.fillText('come from crony', margin, height - size.signatureBottom);
+  context.restore();
 }
 
 function showCardPanel() {
@@ -1171,6 +1871,149 @@ function switchWorkspace(workspace) {
   setStatus(`已切换到${workspaceConfig().label}`);
 }
 
+async function testAiConnection() {
+  const form = readAiForm();
+  if (!form.apiKey) return setStatus('先填 API Key 再测试', elements.aiStatus, 3600);
+  if (!form.model) return setStatus('先填模型名再测试', elements.aiStatus, 3600);
+  if (!form.baseUrl) return setStatus('先填接口地址再测试', elements.aiStatus, 3600);
+  const original = elements.aiTest.textContent;
+  elements.aiTest.disabled = true;
+  elements.aiTest.textContent = '测试中…';
+  setStatus('正在测试连接…', elements.aiStatus, 0);
+  try {
+    const reply = await requestAiCompletion(form, [
+      { role: 'user', content: '只回复两个字：可用' }
+    ], { maxTokens: 24, timeoutMs: 30000 });
+    setStatus(`连接成功，模型回复：${String(reply).trim().slice(0, 30)}`, elements.aiStatus, 6000);
+  } catch (error) {
+    setStatus(`连接失败：${error?.message || '未知错误'}`, elements.aiStatus, 8000);
+  } finally {
+    elements.aiTest.disabled = false;
+    elements.aiTest.textContent = original || '测试连接';
+  }
+}
+
+function clearAiKey() {
+  elements.aiKey.value = '';
+  aiConfig = readAiForm();
+  saveAiConfig();
+  setStatus('已清除 Key；使用 AI 时需要重新粘贴', elements.aiStatus, 4200);
+}
+
+let deferredInstallPrompt = null;
+let updateRequested = false;
+let updateWaitingWorker = null;
+
+function isStandaloneApp() {
+  return (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches)
+    || (typeof navigator !== 'undefined' && navigator.standalone === true);
+}
+
+function updateInstallButton() {
+  if (!elements.installBtn) return;
+  if (isStandaloneApp()) {
+    elements.installBtn.textContent = '已安装到手机';
+    elements.installBtn.disabled = true;
+    if (elements.installStatus) elements.installStatus.textContent = '当前正以独立应用打开';
+  } else if (deferredInstallPrompt) {
+    elements.installBtn.textContent = '一键安装到手机';
+    elements.installBtn.disabled = false;
+    if (elements.installStatus) elements.installStatus.textContent = '点一下，在系统弹窗里确认';
+  } else {
+    elements.installBtn.textContent = '安装到手机';
+    elements.installBtn.disabled = false;
+    if (elements.installStatus) elements.installStatus.textContent = '';
+  }
+}
+
+function openInstallDialog() {
+  if (!elements.installDialog) return;
+  if (typeof elements.installDialog.showModal === 'function') {
+    if (!elements.installDialog.open) elements.installDialog.showModal();
+  } else {
+    elements.installDialog.setAttribute('open', '');
+  }
+}
+
+function closeInstallDialog() {
+  if (!elements.installDialog) return;
+  if (typeof elements.installDialog.close === 'function' && elements.installDialog.open) elements.installDialog.close();
+  else elements.installDialog.removeAttribute('open');
+}
+
+async function handleInstallClick() {
+  if (isStandaloneApp()) {
+    setStatus('当前已经在独立应用里打开了', elements.installStatus, 3600);
+    return;
+  }
+  if (deferredInstallPrompt) {
+    const promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    promptEvent.prompt();
+    try {
+      const choice = await promptEvent.userChoice;
+      updateInstallButton();
+      setStatus(choice?.outcome === 'accepted' ? '已开始安装，请看手机桌面' : '已取消安装，需要时再点一次', elements.installStatus, 5200);
+    } catch {
+      updateInstallButton();
+      openInstallDialog();
+    }
+    return;
+  }
+  openInstallDialog();
+}
+
+function setupInstallPrompt() {
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    updateInstallButton();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    updateInstallButton();
+    setStatus('安装完成，可以从桌面图标启动', elements.installStatus, 5200);
+  });
+}
+
+function showUpdateBanner(worker) {
+  updateWaitingWorker = worker;
+  if (elements.updateBanner) elements.updateBanner.hidden = false;
+}
+
+function setupServiceWorker() {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || !updateRequested || reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').then(registration => {
+    if (registration.waiting) showUpdateBanner(registration.waiting);
+    registration.addEventListener('updatefound', () => {
+      const installing = registration.installing;
+      if (!installing) return;
+      installing.addEventListener('statechange', () => {
+        if (installing.state === 'installed' && navigator.serviceWorker.controller) showUpdateBanner(installing);
+      });
+    });
+    elements.updateBtn?.addEventListener('click', () => {
+      if (!updateWaitingWorker) {
+        window.location.reload();
+        return;
+      }
+      updateRequested = true;
+      updateWaitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      setStatus('正在更新，稍后自动刷新', elements.status, 4000);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') registration.update().catch(() => {});
+    });
+  }).catch(() => {});
+}
+
 elements.generate.addEventListener('click', () => generate(true));
 elements.pattern.addEventListener('change', () => generate(false));
 elements.favorite.addEventListener('click', toggleFavorite);
@@ -1182,13 +2025,32 @@ elements.cardClose?.addEventListener('click', () => { if (elements.cardPanel) el
 elements.cardGenerate?.addEventListener('click', drawCard);
 elements.cardShare?.addEventListener('click', shareCard);
 elements.cardDownload?.addEventListener('click', downloadCard);
-elements.cardBackground?.addEventListener('change', drawCard);
+elements.cardBackground?.addEventListener('change', () => {
+  const background = CARD_BACKGROUNDS[elements.cardBackground.value];
+  if (background && elements.cardColor) elements.cardColor.value = background.defaultColor || 'dark';
+  drawCard();
+});
+elements.cardSize?.addEventListener('change', drawCard);
 elements.cardFont?.addEventListener('change', drawCard);
 elements.cardColor?.addEventListener('change', drawCard);
 elements.cardTextSize?.addEventListener('input', () => {
   if (elements.cardTextSizeValue) elements.cardTextSizeValue.textContent = `${elements.cardTextSize.value}px`;
   drawCard();
 });
+elements.aiProvider?.addEventListener('change', applyAiProviderPreset);
+elements.aiSave?.addEventListener('click', () => saveAiForm());
+elements.aiTest?.addEventListener('click', testAiConnection);
+elements.aiClear?.addEventListener('click', clearAiKey);
+elements.aiEnabled?.addEventListener('change', () => {
+  aiConfig = readAiForm();
+  saveAiConfig();
+  const message = aiConfig.enabled
+    ? (aiIsReady() ? '已启用 AI 写作' : '已勾选启用，还需要填好 Key、模型和接口地址')
+    : '已关闭 AI 写作，回到本地规则';
+  setStatus(message, elements.aiStatus, 3800);
+});
+elements.installBtn?.addEventListener('click', handleInstallClick);
+elements.installDialogClose?.addEventListener('click', closeInstallDialog);
 elements.export.addEventListener('click', exportFavorites);
 elements.filter.addEventListener('change', renderFavorites);
 elements.learn.addEventListener('click', addLearningSample);
@@ -1204,12 +2066,12 @@ elements.importDataInput.addEventListener('change', event => {
 });
 elements.workspaceTabs.forEach(tab => tab.addEventListener('click', () => switchWorkspace(tab.dataset.workspace)));
 
+renderAiSettings();
 updateWorkspaceUI();
 renderLearning();
 renderFavorites();
 generate(false);
 initializeFileStorage();
-
-if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof location !== 'undefined' && /^https?:$/.test(location.protocol)) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
-}
+setupInstallPrompt();
+updateInstallButton();
+setupServiceWorker();

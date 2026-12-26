@@ -3,10 +3,13 @@
   "short_name": "抽象文案",
   "description": "本地优先的抽象与忧郁文案生成器",
   "lang": "zh-CN",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait",
+  "categories": ["entertainment", "utilities"],
   "background_color": "#15131b",
   "theme_color": "#211e2a",
   "icons": [
