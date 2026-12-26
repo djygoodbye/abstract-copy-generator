@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#15131b">
+  <meta name="description" content="支持离线使用的抽象和忧郁文案生成器">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>抽象文案生成器</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <p class="eyebrow">LOCAL PLAYGROUND</p>
+      <h1>抽象文案生成器</h1>
+      <p id="workspace-subtitle" class="subtitle">把日常、尴尬和一点点不合逻辑，搅拌成一句可以继续加工的文案。</p>
+    </header>
+
+    <nav class="workspace-tabs" aria-label="文案专区">
+      <button class="workspace-tab active" data-workspace="abstract" type="button">抽象专区</button>
+      <button class="workspace-tab" data-workspace="melancholy" type="button">忧郁专区</button>
+    </nav>
+
+    <section class="panel generator-panel" aria-labelledby="generator-title">
+      <div class="panel-heading">
+        <div>
+          <p class="section-kicker">NOW GENERATING</p>
+          <h2 id="generator-title">今天先抽一句</h2>
+        </div>
+        <label class="select-wrap" for="pattern-select">
+          <span>生成结构</span>
+          <select id="pattern-select">
+            <option value="learned">跟随学习库</option>
+            <option value="mixed">混合高分结构</option>
+            <option value="contrast">反差偷换</option>
+            <option value="pun">双关错位</option>
+            <option value="brag">装逼夸张</option>
+            <option value="conditional">如果那么</option>
+            <option value="escalation">规则升级</option>
+            <option value="compression">压缩隐喻</option>
+            <option value="dry">一本正经的冷处理</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="result-card" class="result-card" aria-live="polite">
+        <span id="result-style" class="badge">准备中</span>
+        <p id="result-text">点击下面的按钮，让一句不太正常的话出现。</p>
+        <p id="result-reference" class="reference"></p>
+      </div>
+
+      <div class="action-row">
+        <button id="generate-btn" class="button primary">再来一句</button>
+        <button id="favorite-btn" class="button secondary" disabled>收藏</button>
+        <button id="copy-btn" class="button ghost" disabled>复制</button>
+        <button id="feedback-up" class="button ghost feedback-button" disabled>喜欢这条</button>
+        <button id="feedback-down" class="button ghost feedback-button" disabled>不太像</button>
+        <button id="card-btn" class="button ghost" disabled>做成图片</button>
+      </div>
+      <p id="status" class="status" role="status"></p>
+    </section>
+
+    <section id="card-panel" class="panel card-panel" aria-labelledby="card-title" hidden>
+      <div class="panel-heading">
+        <div>
+          <p class="section-kicker">SHARE CARD</p>
+          <h2 id="card-title">做成一张发布卡片</h2>
+        </div>
+        <button id="card-close-btn" class="button ghost small" type="button">收起</button>
+      </div>
+      <div class="card-preview-wrap">
+        <canvas id="card-canvas" width="1800" height="600" aria-label="文案图片预览"></canvas>
+      </div>
+      <div class="card-controls">
+        <label class="select-wrap" for="card-bg-select">
+          <span>背景</span>
+          <select id="card-bg-select">
+            <option value="ink">夜色紫</option>
+            <option value="cream">旧纸白</option>
+            <option value="blue">雾蓝灰</option>
+            <option value="rose">低饱和玫瑰</option>
+          </select>
+        </label>
+        <label class="select-wrap" for="card-font-select">
+          <span>字体</span>
+          <select id="card-font-select">
+            <option value="serif">宋体感</option>
+            <option value="sans">黑体感</option>
+            <option value="rounded">圆润感</option>
+          </select>
+        </label>
+        <label class="select-wrap" for="card-color-select">
+          <span>文字颜色</span>
+          <select id="card-color-select">
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+            <option value="accent">暖黄色</option>
+          </select>
+        </label>
+        <label class="select-wrap card-size-control" for="card-text-size">
+          <span>正文大小 <output id="card-text-size-value" for="card-text-size">68px</output></span>
+          <input id="card-text-size" type="range" min="42" max="110" step="2" value="68">
+        </label>
+      </div>
+      <div class="action-row card-actions">
+        <button id="card-generate-btn" class="button primary" type="button">刷新预览</button>
+        <button id="card-share-btn" class="button secondary" type="button">分享图片</button>
+        <button id="card-download-btn" class="button ghost" type="button">下载 PNG</button>
+      </div>
+      <p id="card-status" class="status" role="status"></p>
+    </section>
+
+    <section class="panel learning-panel" aria-labelledby="learning-title">
+      <div class="panel-heading">
+        <div>
+          <p class="section-kicker">TEACH THE TOOL</p>
+          <h2 id="learning-title">投喂一条你认可的文案</h2>
+        </div>
+        <p class="learning-note">当前只在本机学习结构和偏好，不会联网。</p>
+      </div>
+      <textarea id="learning-input" class="learning-input" rows="3" placeholder="把你觉得真正抽象、荒诞而且逻辑成立的文案粘贴到这里"></textarea>
+      <div class="learning-form-row">
+        <label class="select-wrap" for="learning-rating">
+          <span>喜欢程度</span>
+          <select id="learning-rating">
+            <option value="5">★★★★★ 很喜欢</option>
+            <option value="4">★★★★ 喜欢</option>
+            <option value="3">★★★ 一般</option>
+            <option value="2">★★ 不太喜欢</option>
+            <option value="1">★ 不要这种</option>
+          </select>
+        </label>
+        <label class="select-wrap" for="learning-pattern">
+          <span>结构提示</span>
+          <select id="learning-pattern">
+            <option value="auto">自动识别</option>
+            <option value="contrast">反差偷换</option>
+            <option value="pun">双关错位</option>
+            <option value="brag">装逼夸张</option>
+            <option value="conditional">如果那么</option>
+            <option value="escalation">规则升级</option>
+            <option value="compression">压缩隐喻</option>
+            <option value="dry">一本正经的冷处理</option>
+          </select>
+        </label>
+        <button id="learn-btn" class="button primary">加入学习库</button>
+      </div>
+      <p id="learning-status" class="status" role="status"></p>
+      <div id="learning-stats" class="learning-stats"></div>
+      <div id="learning-list" class="learning-list"></div>
+      <div class="data-tools">
+        <button id="export-data-btn" class="button ghost small">导出本地数据</button>
+        <button id="import-data-btn" class="button ghost small">导入 JSON 数据</button>
+        <input id="import-data-input" type="file" accept="application/json,.json" hidden>
+      </div>
+      <p id="data-status" class="status" role="status"></p>
+    </section>
+
+    <section class="panel favorites-panel" aria-labelledby="favorites-title">
+      <div class="panel-heading">
+        <div>
+          <p class="section-kicker">MY COLLECTION</p>
+          <h2 id="favorites-title">收藏夹</h2>
+        </div>
+        <div class="collection-tools">
+          <label class="select-wrap compact" for="filter-select">
+            <span>筛选</span>
+            <select id="filter-select">
+              <option value="all">全部结构</option>
+              <option value="contrast">反差偷换</option>
+              <option value="pun">双关错位</option>
+              <option value="brag">装逼夸张</option>
+              <option value="conditional">如果那么</option>
+              <option value="escalation">规则升级</option>
+              <option value="compression">压缩隐喻</option>
+              <option value="dry">一本正经的冷处理</option>
+            </select>
+          </label>
+          <button id="export-btn" class="button ghost small">导出 TXT</button>
+        </div>
+      </div>
+      <div id="favorites-list" class="favorites-list"></div>
+    </section>
+
+    <footer>手机端可以通过浏览器菜单添加到主屏幕。当前支持离线生成，联网同步和公网服务留到后续阶段。</footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
